@@ -42,8 +42,11 @@ jobs:
       - name: Inspect bundled WebRTC libyuv headers
         run: |
           echo "Searching for libyuv headers in the downloaded WebRTC bundle"
-          find "$HOME" -type f -path '*/libyuv/convert_argb.h' -print | head -20
-          find "$HOME" -type d -path '*/third_party/libyuv/include' -print | head -20
+          echo "Searching runner workspaces and caches"
+          find /home/runner /tmp /opt -type f -path '*/libyuv/convert_argb.h' -print 2>/dev/null | head -50
+          find /home/runner /tmp /opt -type d -path '*/third_party/libyuv/include' -print 2>/dev/null | head -50
+          echo "WebRTC build cache candidates"
+          find /home/runner /tmp -maxdepth 7 -type d -name 'android-arm64-release' -print 2>/dev/null | head -20
 
       - name: Check yapfast-core for Android
         run: cargo ndk -t arm64-v8a --platform 29 check --locked -p yapfast-core --no-default-features
