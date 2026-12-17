@@ -39,14 +39,20 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --version 3.5.4 --locked
 
-      - name: Inspect bundled WebRTC libyuv headers
-        run: |
-          echo "Searching for libyuv headers in the downloaded WebRTC bundle"
-          echo "Searching runner workspaces and caches"
-          find /home/runner /tmp /opt -type f -path '*/libyuv/convert_argb.h' -print 2>/dev/null | head -50
-          find /home/runner /tmp /opt -type d -path '*/third_party/libyuv/include' -print 2>/dev/null | head -50
-          echo "WebRTC build cache candidates"
-          find /home/runner /tmp -maxdepth 7 -type d -name 'android-arm64-release' -print 2>/dev/null | head -20
-
       - name: Check yapfast-core for Android
         run: cargo ndk -t arm64-v8a --platform 29 check --locked -p yapfast-core --no-default-features
+
+      - name: Inspect WebRTC headers after build
+        if: always()
+        run: |
+          echo "Inspecting downloaded WebRTC include tree"
+          find target -type f -path '*/libyuv/*' -print 2>/dev/null | head -100
+          find target -type f -name 'convert_argb.h' -o -name 'convert.h' 2>/dev/null | head -100
+          echo "Expected include directory:"
+          find target -type d -path '*/include/third_party/libyuv/include' -print 2>/dev/null | head -20
+          echo "Top-level libyuv directory contents:"
+          for d in $(find target -type d -path '*/include/third_party/libyuv/include' 2>/dev/null | head -5); do
+            echo "DIR=$d"
+            ls -la "$d"
+            ls -la "$d/libyuv" 2>/dev/null || true
+          done
