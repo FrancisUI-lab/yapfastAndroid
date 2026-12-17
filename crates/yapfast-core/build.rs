@@ -24,6 +24,12 @@ fn main() {
     ] {
         println!("cargo:rerun-if-changed=native/{file}");
     }
+    // The core's native shims compile against headers from the same
+    // WebRTC archive as webrtc-sys. Ensure the archive is fully extracted
+    // before reading its include tree: Cargo may run this build script in
+    // parallel with webrtc-sys' own build script.
+    webrtc_sys_build::download_webrtc()
+        .expect("download and extract the WebRTC headers before compiling native shims");
     let include = webrtc_sys_build::webrtc_dir().join("include");
     let third_party = include.join("third_party");
     let mut picture = cc::Build::new();
