@@ -1570,7 +1570,6 @@ impl Capture {
                 captured,
             })
         }
-        }
         #[cfg(target_os = "android")]
         {
             let _ = (source, sink, include_cursor);
