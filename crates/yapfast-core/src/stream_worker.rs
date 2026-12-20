@@ -236,6 +236,13 @@ pub fn shareable() -> Vec<Shareable> {
     listed
 }
 
+#[cfg(target_os = "android")]
+fn screens_and_windows() -> Vec<Shareable> {
+    // Android screen sources are supplied by the MediaProjection integration,
+    // not libwebrtc's desktop capturer.
+    Vec::new()
+}
+
 fn display_title(index: usize, count: usize) -> String {
     if count == 1 {
         "Entire screen".to_owned()
@@ -244,6 +251,7 @@ fn display_title(index: usize, count: usize) -> String {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 fn screens_and_windows() -> Vec<Shareable> {
     if portal_picks() {
         return Vec::new();
@@ -286,6 +294,7 @@ fn screens_and_windows() -> Vec<Shareable> {
     screens.chain(windows).collect()
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 fn sources(
     kind: livekit::webrtc::desktop_capturer::DesktopCaptureSourceType,
 ) -> Vec<livekit::webrtc::desktop_capturer::CaptureSource> {
@@ -1457,6 +1466,7 @@ fn capture_screen(
 /// A capturer sending a screen's, window's or camera's frames to the sink.
 struct Capture {
     /// A screen's or window's, which gives a frame when asked.
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     capturer: Option<livekit::webrtc::desktop_capturer::DesktopCapturer>,
     /// A camera's, which sends its frames from its own thread.
     _camera: Option<crate::camera::Camera>,
@@ -1471,92 +1481,101 @@ impl Capture {
         if let Source::Camera(id) = &source {
             return Self::camera(id, sink);
         }
-        use livekit::webrtc::desktop_capturer::{
-            CaptureError, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions,
-        };
-        let portal = portal_picks();
-        let what = match source {
-            _ if portal => "screen or window",
-            Source::Window(_) => "window",
-            _ => "screen",
-        };
-        let kind = match source {
-            // The system's screen sharing dialog picks a screen or window.
-            // libwebrtc has the generic capturer only on Linux and macOS, and
-            // `portal_picks` is false elsewhere.
-            #[cfg(target_os = "linux")]
-            _ if portal => DesktopCaptureSourceType::Generic,
-            Source::Window(_) => DesktopCaptureSourceType::Window,
-            _ => DesktopCaptureSourceType::Screen,
-        };
-        let mut options = DesktopCapturerOptions::new(kind);
-        options.set_include_cursor(include_cursor);
-        let mut capturer = DesktopCapturer::new(options)
-            .context("Screen sharing isn't available on this system.")?;
-        let captured = Arc::new(Mutex::new(Captured::default()));
-        let (into, seen) = (sink.clone(), captured.clone());
-        let (source, title) = if portal {
-            (None, "Screen or window".to_owned())
-        } else {
-            let listed = capturer.get_source_list();
-            let count = listed.len();
-            let (index, found) = listed
-                .into_iter()
-                .enumerate()
-                .find(|(_, candidate)| match source {
-                    Source::Display(id) | Source::Window(id) => candidate.id() == id,
-                    _ => true,
-                })
-                .context("That screen or window is gone.")?;
-            let title = if kind == DesktopCaptureSourceType::Window {
-                let title = found.title();
-                if title.trim().is_empty() {
-                    "Application window".to_owned()
-                } else {
-                    title
-                }
-            } else {
-                display_title(index, count)
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        {
+            use livekit::webrtc::desktop_capturer::{
+                CaptureError, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions,
             };
-            (Some(found), title)
-        };
-        capturer.start_capture(source, move |result| {
-            let mut seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            match result {
-                Ok(frame) => {
-                    let mut picture = picture_of(&frame);
-                    let (width, height) = (picture.width(), picture.height());
-                    let (size, taken) = {
-                        let mut sink = into.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                        let size = fit(width, height, sink.bounds);
-                        if size != (width, height) {
-                            picture = picture.scale(size.0 as i32, size.1 as i32);
+            let portal = portal_picks();
+            let what = match source {
+                _ if portal => "screen or window",
+                Source::Window(_) => "window",
+                _ => "screen",
+            };
+            let kind = match source {
+                // The system's screen sharing dialog picks a screen or window.
+                // libwebrtc has the generic capturer only on Linux and macOS, and
+                // `portal_picks` is false elsewhere.
+                #[cfg(target_os = "linux")]
+                _ if portal => DesktopCaptureSourceType::Generic,
+                Source::Window(_) => DesktopCaptureSourceType::Window,
+                _ => DesktopCaptureSourceType::Screen,
+            };
+            let mut options = DesktopCapturerOptions::new(kind);
+            options.set_include_cursor(include_cursor);
+            let mut capturer = DesktopCapturer::new(options)
+                .context("Screen sharing isn't available on this system.")?;
+            let captured = Arc::new(Mutex::new(Captured::default()));
+            let (into, seen) = (sink.clone(), captured.clone());
+            let (source, title) = if portal {
+                (None, "Screen or window".to_owned())
+            } else {
+                let listed = capturer.get_source_list();
+                let count = listed.len();
+                let (index, found) = listed
+                    .into_iter()
+                    .enumerate()
+                    .find(|(_, candidate)| match source {
+                        Source::Display(id) | Source::Window(id) => candidate.id() == id,
+                        _ => true,
+                    })
+                    .context("That screen or window is gone.")?;
+                let title = if kind == DesktopCaptureSourceType::Window {
+                    let title = found.title();
+                    if title.trim().is_empty() {
+                        "Application window".to_owned()
+                    } else {
+                        title
+                    }
+                } else {
+                    display_title(index, count)
+                };
+                (Some(found), title)
+            };
+            capturer.start_capture(source, move |result| {
+                let mut seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                match result {
+                    Ok(frame) => {
+                        let mut picture = picture_of(&frame);
+                        let (width, height) = (picture.width(), picture.height());
+                        let (size, taken) = {
+                            let mut sink = into.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                            let size = fit(width, height, sink.bounds);
+                            if size != (width, height) {
+                                picture = picture.scale(size.0 as i32, size.1 as i32);
+                            }
+                            sink.captured = Some((what, width, height));
+                            (size, sink.frame(&picture))
+                        };
+                        match taken {
+                            Ok(()) => {
+                                seen.size = Some(size);
+                                seen.source_size = Some((width, height));
+                            }
+                            Err(error) => seen.failed = Some(format!("{error:#}")),
                         }
-                        sink.captured = Some((what, width, height));
-                        (size, sink.frame(&picture))
-                    };
-                    match taken {
-                        Ok(()) => {
-                            seen.size = Some(size);
-                            seen.source_size = Some((width, height));
-                        }
-                        Err(error) => seen.failed = Some(format!("{error:#}")),
+                    }
+                    // While the dialog is open, or between frames.
+                    Err(CaptureError::Temporary) => {}
+                    Err(CaptureError::Permanent) => {
+                        seen.failed
+                            .get_or_insert_with(|| "Screen sharing stopped.".into());
                     }
                 }
-                // While the dialog is open, or between frames.
-                Err(CaptureError::Temporary) => {}
-                Err(CaptureError::Permanent) => {
-                    seen.failed
-                        .get_or_insert_with(|| "Screen sharing stopped.".into());
-                }
-            }
-        });
-        Ok(Self {
-            capturer: Some(capturer),
-            _camera: None,
-            title: Some(title),
-            captured,
-        })
+            });
+            Ok(Self {
+                capturer: Some(capturer),
+                _camera: None,
+                title: Some(title),
+                captured,
+            })
+        }
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = (source, sink, include_cursor);
+            bail!("Android screen capture requires the MediaProjection permission bridge, which is not connected yet.");
+        }
     }
 
     /// Films with the camera `id` into the sink, at the stream's size and
@@ -1609,6 +1628,7 @@ impl Capture {
             }),
         )?;
         Ok(Self {
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
             capturer: None,
             _camera: Some(camera),
             title: Some("Camera".to_owned()),
@@ -1619,6 +1639,7 @@ impl Capture {
     /// Asks a screen's or window's capturer for a frame; a camera sends its
     /// own.
     fn capture_frame(&mut self) {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         if let Some(capturer) = &mut self.capturer {
             capturer.capture_frame();
         }
@@ -1657,6 +1678,7 @@ fn copy_planes(frame: &crate::picture::I420<'_>, picture: &mut I420Buffer) {
 }
 
 /// A captured frame as an I420 picture of its size.
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 fn picture_of(frame: &livekit::webrtc::desktop_capturer::DesktopFrame) -> I420Buffer {
     let (width, height) = (frame.width().max(1) as u32, frame.height().max(1) as u32);
     let mut picture = I420Buffer::new(width, height);
@@ -1725,45 +1747,54 @@ fn glance(
 
 /// A picture of the display or window listed by `id`, at its own size.
 fn glance_at(id: u64, window: bool, stop: &AtomicBool) -> Result<Option<I420Buffer>> {
-    use livekit::webrtc::desktop_capturer::{
-        CaptureError, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions,
-    };
-    let mut capturer = DesktopCapturer::new(DesktopCapturerOptions::new(if window {
-        DesktopCaptureSourceType::Window
-    } else {
-        DesktopCaptureSourceType::Screen
-    }))
-    .context("Screen sharing isn't available on this system.")?;
-    let source = capturer
-        .get_source_list()
-        .into_iter()
-        .find(|listed| listed.id() == id)
-        .context("That screen is gone.")?;
-    // The last picture taken, and whether capture stopped for good.
-    let taken = Arc::new(Mutex::new((None::<I420Buffer>, false)));
-    let into = taken.clone();
-    capturer.start_capture(Some(source), move |result| {
-        let mut taken = into.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        match result {
-            Ok(frame) => taken.0 = Some(picture_of(&frame)),
-            Err(CaptureError::Temporary) => {}
-            Err(CaptureError::Permanent) => taken.1 = true,
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    {
+        use livekit::webrtc::desktop_capturer::{
+            CaptureError, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions,
+        };
+        let mut capturer = DesktopCapturer::new(DesktopCapturerOptions::new(if window {
+            DesktopCaptureSourceType::Window
+        } else {
+            DesktopCaptureSourceType::Screen
+        }))
+        .context("Screen sharing isn't available on this system.")?;
+        let source = capturer
+            .get_source_list()
+            .into_iter()
+            .find(|listed| listed.id() == id)
+            .context("That screen is gone.")?;
+        // The last picture taken, and whether capture stopped for good.
+        let taken = Arc::new(Mutex::new((None::<I420Buffer>, false)));
+        let into = taken.clone();
+        capturer.start_capture(Some(source), move |result| {
+            let mut taken = into.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            match result {
+                Ok(frame) => taken.0 = Some(picture_of(&frame)),
+                Err(CaptureError::Temporary) => {}
+                Err(CaptureError::Permanent) => taken.1 = true,
+            }
+        });
+        // A screen's first picture can come black, before the system has
+        // drawn it for the capturer.
+        let deadline = Instant::now() + GLANCE_WAIT;
+        loop {
+            capturer.capture_frame();
+            let mut taken = taken
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let lit = taken.0.as_ref().is_some_and(|picture| !is_black(picture));
+            if lit || taken.1 || Instant::now() >= deadline || stop.load(Ordering::Relaxed) {
+                return Ok(taken.0.take());
+            }
+            drop(taken);
+            std::thread::sleep(Duration::from_millis(50));
         }
-    });
-    // A screen's first picture can come black, before the system has
-    // drawn it for the capturer.
-    let deadline = Instant::now() + GLANCE_WAIT;
-    loop {
-        capturer.capture_frame();
-        let mut taken = taken
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let lit = taken.0.as_ref().is_some_and(|picture| !is_black(picture));
-        if lit || taken.1 || Instant::now() >= deadline || stop.load(Ordering::Relaxed) {
-            return Ok(taken.0.take());
-        }
-        drop(taken);
-        std::thread::sleep(Duration::from_millis(50));
+    
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = (id, window, stop);
+        bail!("Android screen previews require the MediaProjection integration.");
     }
 }
 
